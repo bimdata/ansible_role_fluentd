@@ -4,9 +4,6 @@
     name: "{{ fluentd_prerequisites }}"
     state: present
 
-- name: "Import tasks needed to cleanup legacy stuff."
-  ansible.builtin.import_tasks: cleanup.yml
-
 - name: "Add Fluentd repository."
   ansible.builtin.deb822_repository:
     name: fluentd
@@ -17,31 +14,21 @@
     signed_by: "{{ fluentd_apt_key_url }}"
     state: present
     enabled: true
-
-- name: "Get installed Fluentd version."
-  ansible.builtin.command: dpkg-query --showformat='${Version}' --show {{ fluentd_pkg_name }}
-  register: fluentd_pkg_installed_version
-  failed_when: false
-  changed_when: false
-  check_mode: false
-
-- name: "Unhold Fluentd version."
-  ansible.builtin.dpkg_selections:
-    name: "{{ fluentd_pkg_name }}"
-    selection: install
-  when: not fluentd_pkg_version_hold or (fluentd_pkg_installed_version.stdout and fluentd_pkg_installed_version.stdout != fluentd_pkg_version)
+  register: fluentd_apt_repository
 
 - name: "Install Fluentd."
   ansible.builtin.apt:
-    name: "{{ fluentd_pkg_name }}{% if fluentd_pkg_version is defined and fluentd_pkg_version != '' %}={{ fluentd_pkg_version }}{% endif %}"
-    cache_valid_time: 3600
+    name: "{{ fluentd_pkg_name }}{{ (fluentd_pkg_version | length > 0) | ternary('=' ~ fluentd_pkg_version, '') }}"
+    update_cache: true
+    cache_valid_time: "{{ (fluentd_apt_repository is changed) | ternary(0, 3600) }}"
+    allow_change_held_packages: true
     state: present
+  notify: "Restart Fluentd."
 
-- name: "Hold Fluentd version."
+- name: "Hold or unhold Fluentd version."
   ansible.builtin.dpkg_selections:
     name: "{{ fluentd_pkg_name }}"
-    selection: "hold"
-  when: fluentd_pkg_version_hold
+    selection: "{{ fluentd_pkg_version_hold | bool | ternary('hold', 'install') }}"
 
 - name: "Install Fluentd plugins."
   community.general.gem:
@@ -58,18 +45,25 @@
     name: "{{ fluentd_svc_name }}"
     enabled: true
 
-- name: "Create Fluentd configuration directory."
-  ansible.builtin.file:
-    path: "{{ fluentd_include_directory }}"
-    state: directory
-    mode: "0750"
-  when: fluentd_include_directory is defined
-
 - name: "Create main Fluentd configuration."
   ansible.builtin.template:
-    src: fluentd.conf.j2
+    src: fluentd.yaml.j2
     dest: "{{ fluentd_conf_file_path }}"
     mode: "0640"
     owner: _fluentd
     group: _fluentd
+    validate: "{{ (fluentd_conf_validation | bool) | ternary(fluentd_bin_path ~ ' --dry-run --config-file-type yaml -c %s', omit) }}"
+  notify: "Reload Fluentd."
+
+- name: "Configure the service to use the Fluentd configuration."
+  ansible.builtin.lineinfile:
+    path: "{{ fluentd_default_file_path }}"
+    regexp: "^FLUENT_CONF="
+    line: "FLUENT_CONF={{ fluentd_conf_file_path }}"
   notify: "Restart Fluentd."
+
+- name: "Remove legacy Fluentd configuration."
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ fluentd_conf_legacy_paths }}"

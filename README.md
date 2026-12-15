@@ -6,7 +6,8 @@ This role installs and configures Fluentd.
 Requirements
 ------------
 
-* This role is only tested on Debian 12.x (Bookworm).
+* This role only supports fluent-package v6 (Fluentd 1.19), on Debian 12 (Bookworm) and Debian 13 (Trixie).
+* It is only tested on Debian 12.x (Bookworm).
 
 Role Variables
 --------------
@@ -21,9 +22,10 @@ Variables used for the installation:
 | Variables                    | Default value                                      | Description                                               |
 |--------------------------|--------------------------------------------------------|-----------------------------------------------------------|
 | fluentd_prerequisites        | ['apt-transport-https', 'curl', 'gnupg']           | List of package that need to be installed before Fluentd. |
-| fluentd_major_version        | 5                                                  | Major version of Fluentd you want to install.             |
-| fluentd_apt_key_url          | https://packages.treasuredata.com/GPG-KEY-td-agent | The APT key for the Fluentd package.                      |
-| fluentd_apt_repos_url        | "https://packages.treasuredata.com/{{ fluentd_major_version }}/{{ ansible_distribution | lower }}/{{ ansible_distribution_release | lower }}" | The APT repository address needed to install Fluentd.     |
+| fluentd_major_version        | 6                                                  | Major version of fluent-package. Only 6 is supported.     |
+| fluentd_lts                  | true                                               | Use the LTS channel (v6 LTS is supported until the end of 2027) instead of the normal release channel. |
+| fluentd_apt_key_url          | https://fluentd.cdn.cncf.io/GPG-KEY-fluent-package | The APT key for the Fluentd package.                      |
+| fluentd_apt_repos_url        | "https://fluentd.cdn.cncf.io/{{ fluentd_lts \| bool \| ternary('lts/', '') }}{{ fluentd_major_version }}/{{ ansible_distribution \| lower }}/{{ ansible_distribution_release \| lower }}/" | The APT repository address needed to install Fluentd. The official URL (packages.fluentd.org) redirects to the same CDN through scarf.sh download analytics. |
 | fluentd_apt_repos_suites     | "{{ ansible_distribution_release \| lower }}"      | The APT repos suites.                                     |
 | fluentd_apt_repos_components | ['contrib']                                        | The APT repos components.                                 |
 | fluentd_pkg_name             | fluent-package                                     | The Fluentd APT package name.                             |
@@ -31,27 +33,19 @@ Variables used for the installation:
 | fluentd_pkg_version_hold     | "{{ fluentd_pkg_version \| default(False) \| ternary(True, False) }}" | Lock package version to prevent accidental update. By default, `True` if `fluentd_pkg_version` is defined, `False` otherwise. |
 | fluentd_svc_name             | fluentd                                            | The Fluentd service name to start/stop the daemon.        |
 
-Variables used to remove legacy stuff (for example if install before the renaming td-agent -> fluentd)
-
-| Variables                     | Default value                            | Description                                           |
-|-------------------------------|------------------------------------------|-------------------------------------------------------|
-| fluentd_apt_cleanup_legacy    | false                                    | Remove old keys and old APT sources if true.          |
-| fluentd_apt_key_legacy_id     | BEE682289B2217F45AF4CC3F901F9177AB97ACBE | ID of the old GPG key to remove from keyring.         |
-| fluentd_naming_cleanup_legacy | false                                    | Remove old service / conf / apt with td-agent name.   | 
-| fluentd_pkg_name_legacy       | td-agent                                 | Pkg name that will be remove by legacy cleaner.       |
-| fluentd_svc_name_legacy       | td-agent                                 | Service name that will be remove by legacy cleaner.   |
-| fluentd_conf_directory_legacy | /etc/td-agent/                           | Conf directory that will be remove by legacy cleaner. |
-
 Variables used for the general configuration:
 
-| Variables                 | Default value           | Description                                               |
-|---------------------------|-------------------------|-----------------------------------------------------------|
-| fluentd_plugins           | []                      | List of plugins to install.                               |
-| fluentd_gem_exec_path     | /usr/sbin/fluent-gem    | Gem binary path to install fluentd plugins.               |
-| fluentd_system            | {}                      | fluentd system configuration.                             |
-| fluentd_conf_directory    | "/etc/fluent"           | Fluentd configuration directory.                          |
-| fluentd_conf_file_path    | "{{ fluentd_conf_directory }}/fluentd.conf" | Fluentd configuration file path.      |
-| fluentd_include_directory | *Undefined*             | Can be use to include other configuration files. It will add `@include {{ fluentd_include_directory }}*.conf` in the conf. |
+| Variables                 | Default value                               | Description                                               |
+|---------------------------|---------------------------------------------|-----------------------------------------------------------|
+| fluentd_plugins           | []                                          | List of plugins to install.                               |
+| fluentd_gem_exec_path     | /usr/sbin/fluent-gem                        | Gem binary path to install fluentd plugins.               |
+| fluentd_bin_path          | /usr/sbin/fluentd                           | Fluentd binary path, used to validate the configuration.  |
+| fluentd_system            | {}                                          | fluentd system configuration.                             |
+| fluentd_conf_directory    | "/etc/fluent"                               | Fluentd configuration directory.                          |
+| fluentd_conf_file_path    | "{{ fluentd_conf_directory }}/fluentd.yaml" | Fluentd configuration file path (YAML format).            |
+| fluentd_conf_validation   | true                                        | Check the configuration with `fluentd --dry-run` before replacing it. |
+| fluentd_default_file_path | /etc/default/fluentd                        | File read by the service, used to set `FLUENT_CONF` to `fluentd_conf_file_path`. |
+| fluentd_conf_legacy_paths | ["{{ fluentd_conf_directory }}/fluentd.conf"] | Configuration files of the previous role versions, removed. |
 
 For `fluentd_system`, each key is used as a configuration option name and values as values.
 You can see all the avaible options in the [Fluentd documentation](https://docs.fluentd.org/deployment/system-config)
@@ -60,130 +54,118 @@ You can see all the avaible options in the [Fluentd documentation](https://docs.
 You can specify the wanted version for each plugin:
 ```
 fluentd_plugins:
-  - name: fluent-plugin-prometheus
-    version: 2.0.0
+  - name: fluent-plugin-gelf-hs
+    version: 1.0.8
 ```
+fluent-package already ships some plugins (for example `fluent-plugin-prometheus` and `fluent-plugin-record-modifier`).
 
 Variables for log processing:
 
-| Variables               | Default value                                         | Description                                              |
-|-------------------------|-------------------------------------------------------|----------------------------------------------------------|
-| _fluentd_sources:       | "{{ lookup('template', './lookup/get_sources.j2') }}" | List of dictionaries defining all source configurations. |
-| _fluentd_filters:       | "{{ lookup('template', './lookup/get_filters.j2') }}" | List of dictionaries defining all filter configurations. |
-| _fluentd_labels:        | "{{ lookup('template', './lookup/get_labels.j2') }}"  | List of dictionaries defining all label configurations.  |
-| _fluentd_matches:       | "{{ lookup('template', './lookup/get_matches.j2') }}" | List of dictionaries defining all match configurations.  |
+| Variables       | Description                                                    |
+|-----------------|----------------------------------------------------------------|
+| _fluentd_config | All the variables matching `^fluentd_.+_config$`, in one list. |
 
-**In most cases, you should not modify these variables.**
-Templating is used to build these lists with other variables.
-* `_fluentd_sources` will aggregate all the variables whose name matches this regex: `^fluentd_.+_source(s)?$`.
-* `_fluentd_filters` will aggregate all the variables whose name matches this regex: `^fluentd_.+_filter(s)?$`.
-* `_fluentd_labels` will aggregate all the variables whose name matches this regex: `^fluentd_.+_label(s)$`.
-* `_fluentd_matches` will aggregate all the variables whose name matches this regex: `^fluentd_.+_match(es)?$`.
+**In most cases, you should not modify this variable.**
+It is built from the other variables, **sorted by variable name**.
+It allows you to define variables in multiple group_vars and cumulate them for
+hosts in multiples groups without the need to rewrite the complete list.
 
-Each variables matching these regexes must be:
-  - a dictionary defining one source/filter/label/match **or**
-  - a list of dictionaries defining one or more sources/filters/labels/matches.
-
-Each dictionary is used to define one `<source>`, `<filter>`, `<label>` or `<match>`
-section in the fluend configuration file. Each configuration section is configured
-with key/value couples, si the dictionary's keys are used as configuration keys and
-values as values.
-
-Some keys have special behaviours:
-* `type` will be replace by `@type`.
-* `id` will be replace by `@id`.
-* `label` will be replace by `@label`.
-* `log_level` will be replace by `@log_level`.
-* `_section_args` is a special key used to define stuff like tags that will be match by the configuration.
-* For label configuration (variables matching `^fluentd_.+_label(s)$`), the key `name` is used to defined
-the name of the label, like this `<label @my_name>`.
-* Dictionaries can't have duplicate keys, so each key that needed to be repeat can be preceded by a prefix
-that matches this regex `^[0-9]+__`. The prefix'll be remove when the configuration is generated.
+The configuration file uses the [Fluentd YAML format](https://docs.fluentd.org/configuration/config-file-yaml).
+Each `fluentd_*_config` variable is a list of elements of its `config` list, written as is
+(a single element can also be given as a dictionary).
+Fluentd routes the events from top to bottom: the elements are written in the order of the
+list, and the variables in the order of their names.
+Each element is a `source`, `filter`, `match`, `label` or `worker` and uses the YAML format keys:
+* `$type`, `$id`, `$label`, `$log_level` for the plugin parameters,
+* `$tag` for the pattern of a filter / match,
+* `$arg` for the arguments of a section (for example the chunk keys of a `buffer`),
+* `$name` and `config` (list of `filter` / `match` elements) for a label,
+* a list for a section that needs to be repeated (for example the `store` of a `copy` output).
 
 For example:
 ```
-fluentd_default_forward_source:
-  type: forward
-  id: forward
-  bind: 0.0.0.0
-  port: 24224
+fluentd_input_config:
+  - source:
+      $type: forward
+      $id: forward
+      bind: 0.0.0.0
+      port: 24224
+  - filter:
+      $tag: "systemd.**"
+      $type: systemd_entry
+      $id: parse_systemd
+      field_map: '{"_HOSTNAME": "host"}'
+      field_map_strict: false
+      fields_lowercase: true
+      fields_strip_underscores: true
+  - match:
+      $tag: "**"
+      $type: copy
+      store:
+        - $type: relabel
+          $label: "@archive"
+        - $type: stdout
 
-fluentd_systemd_filters:
-  - _section_args: "systemd.**"
-    type: systemd_entry
-    id: parse_systemd
+fluentd_archive_config:
+  - label:
+      $name: "@archive"
+      config:
+        - match:
+            $tag: "syslog.*.4 syslog.*.10"
+            $type: file
+            $id: archives_syslog_auth
+            path: /logs/archives/${host}/auth-%Y%m%d
+            buffer:
+              $arg: host, time
+              timekey: 1d
+        - match:
+            $tag: "**"
+            $type: "null"
+            $id: archives_drop
+```
+
+will create (`fluentd_archive_config` is sorted before `fluentd_input_config`):
+```
+config:
+- label:
+    $name: '@archive'
+    config:
+    - match:
+        $tag: syslog.*.4 syslog.*.10
+        $type: file
+        $id: archives_syslog_auth
+        path: /logs/archives/${host}/auth-%Y%m%d
+        buffer:
+          $arg: host, time
+          timekey: 1d
+    - match:
+        $tag: '**'
+        $type: 'null'
+        $id: archives_drop
+- source:
+    $type: forward
+    $id: forward
+    bind: 0.0.0.0
+    port: 24224
+- filter:
+    $tag: systemd.**
+    $type: systemd_entry
+    $id: parse_systemd
     field_map: '{"_HOSTNAME": "host"}'
-    field_map_strict: "false"
-    fields_lowercase: "true"
-    fields_strip_underscores: "true"
-  - _section_args: "systemd.unknown"
-    type: record_modifier
-    id: parse_unknown
-    record:
-      comm: unknown
-
-fluentd_archive_label:
-  name: archive
-  filter:
-    _section_args: "**"
-    type: record_modifier
-    whitelist_keys: host, message
-  0__match:
-    _section_args: "syslog.*.4 syslog.*.10"
-    type: file
-    id: archives_syslog_auth
-    path: /logs/archives/${host}/auth-%Y%m%d
-  1__match:
-    _section_args: "**"
-    type: "null"
-    id: archives_drop
+    field_map_strict: false
+    fields_lowercase: true
+    fields_strip_underscores: true
+- match:
+    $tag: '**'
+    $type: copy
+    store:
+    - $type: relabel
+      $label: '@archive'
+    - $type: stdout
 ```
 
-will create:
-```
-<source>                                                                                                  
-  @type forward                                                                                           
-  @id forward                                                                                             
-  bind 0.0.0.0                                                                                            
-  port 24224                                                                                              
-</source>
-
-<filter systemd.**>                                                                                       
-  @type systemd_entry                                                                                     
-  @id parse_systemd                                                                                       
-  field_map {"_HOSTNAME": "host"}                                                                         
-  field_map_strict false                                                                                  
-  fields_lowercase true                                                                                   
-  fields_strip_underscores true                                                                           
-</filter>                                                                                                 
-<filter systemd.unknown>                                                                                  
-  @type record_modifier                                                                                   
-  @id parse_unknown                                                                                       
-  <record>                                                                                                
-    comm unknown                                                                                          
-  </record>                                                                                               
-</filter>
-
-<label @archive>
-  <filter **>
-    @type record_modifier
-    whitelist_keys host, message
-  </filter>
-  <match syslog.*.4 syslog.*.10>
-    @type file
-    @id archives_syslog_auth
-    path /logs/archives/${host}/auth-%Y%m%d
-  </match>
-  <match **>
-    @type null
-    @id archives_drop
-  </match>
-</label>
-
-```
-
-It allows you to define variables in multiple group_vars and cumulate them for
-hosts in multiples groups without the need to rewrite the complete list.
+A configuration change reloads Fluentd gracefully (the inputs stay up).
+A change of the package, the plugins or `fluentd_conf_file_path` restarts it.
 
 
 Dependencies
