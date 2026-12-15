@@ -1,0 +1,4 @@
+#jinja2: lstrip_blocks: True, trim_blocks: True
+{{ ansible_managed | comment }}
+{% set fluentd_conf = (fluentd_system | length > 0) | ternary({'system': fluentd_system}, {}) %}
+{{ fluentd_conf | combine({'config': _fluentd_config}) | to_nice_yaml(indent=2, width=4096, sort_keys=False) }}

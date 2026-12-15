@@ -3,3 +3,8 @@
   ansible.builtin.service:
     name: "{{ fluentd_svc_name }}"
     state: restarted
+
+- name: "Reload Fluentd."
+  ansible.builtin.service:
+    name: "{{ fluentd_svc_name }}"
+    state: reloaded
